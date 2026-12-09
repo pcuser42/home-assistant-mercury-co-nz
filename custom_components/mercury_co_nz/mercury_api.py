@@ -4,12 +4,19 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any
+from urllib.parse import quote
 
 import aiohttp
 
 from .const import DECIMAL_PLACES, TEMP_DECIMAL_PLACES, FALLBACK_ZERO, FALLBACK_EMPTY_LIST
+from .rewards import FreePowerOffer, parse_free_power_offers
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class MercuryRewardsError(Exception):
+    """A rewards request failed without affecting usage data."""
+
 
 try:
     from pymercury import MercuryClient
@@ -123,6 +130,44 @@ class MercuryAPI:
             _LOGGER.error("Authentication failed: %s", exc, exc_info=True)
             self._authenticated = False
             return False
+
+    async def get_free_power_offers(self) -> list[FreePowerOffer]:
+        """Fetch rewards using the existing login, retrying an expired token once."""
+        if not await self.authenticate():
+            raise MercuryRewardsError("Mercury rewards authentication failed")
+
+        loop = asyncio.get_running_loop()
+        # Refresh before reading the token: refresh can replace the API client.
+        await loop.run_in_executor(None, self._client.refresh_if_needed)
+        for attempt in range(2):
+            client = self._client
+            if not client or not client.access_token or not client.customer_id:
+                raise MercuryRewardsError("Mercury rewards login is incomplete")
+            url = (
+                "https://apis.mercury.co.nz/rewards/v1/customers/"
+                f"{quote(str(client.customer_id), safe='')}/offers/free-power"
+            )
+            async with self._session.get(
+                url,
+                headers={
+                    "Authorization": f"Bearer {client.access_token}",
+                    "Ocp-Apim-Subscription-Key": client.config.api_subscription_key,
+                },
+                timeout=aiohttp.ClientTimeout(total=20),
+                allow_redirects=False,
+            ) as response:
+                if response.status == 401 and attempt == 0:
+                    self._authenticated = False
+                elif response.status != 200:
+                    raise MercuryRewardsError(
+                        f"Mercury rewards returned HTTP {response.status}"
+                    )
+                else:
+                    return parse_free_power_offers(await response.json())
+            await loop.run_in_executor(None, client.close)
+            if not await self.authenticate():
+                raise MercuryRewardsError("Mercury rewards reauthentication failed")
+        raise MercuryRewardsError("Mercury rewards authentication retry exhausted")
 
     async def get_weekly_summary(self, _retry_count: int = 0) -> dict[str, dict[str, Any]]:
         """Get weekly summary data per electricity ICP (v2.0.0 multi-ICP).

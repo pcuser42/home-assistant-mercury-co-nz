@@ -204,6 +204,39 @@ To wire `sensor.mercury_nz_current_rate` into the [HACS dynamic_energy_cost](htt
 
 **Note**: Mercury's API stores rates in NZ cents; this integration converts to NZD/kWh internally so dynamic_energy_cost computes correct values out of the box. Time-of-use (TOU) plans are not yet supported — only the "Anytime" rate is exposed in this release.
 
+## 📅 Free power days
+
+The integration fetches Mercury's free-power rewards using its existing login
+and subscription key. No manually copied bearer token, REST sensor, or additional
+credentials are needed.
+
+Each discovered electricity meter gets two entities on its device:
+
+- **Free power today** (binary sensor): on when today's local date is within
+  an offer's inclusive `validFrom` / `validTo` range.
+- **Next free power day** (date sensor): the earliest applicable date from today
+  onwards, including today during an active offer. Unknown when there are no
+  remaining dates; this is different from unavailable.
+
+Offers are filtered by Mercury's service ID, so another property's free day
+does not enable this property's sensor. The **ICP for this instance** option
+also limits which reward entities are created. Both normal and anniversary
+free-power days are included. This reads the scheduled dates returned by
+Mercury; it does not book or redeem rewards.
+
+Rewards refresh with the existing coordinator (normally every five minutes).
+The entities also update at midnight in Home Assistant's configured time zone;
+set this to `Pacific/Auckland` for New Zealand dates. Only reward entities
+become unavailable if the rewards request fails, without disrupting energy
+usage or billing sensors. Authentication is refreshed by the existing client,
+with one re-login attempt if the rewards endpoint returns HTTP 401.
+Customer addresses and the raw rewards response are not exposed as attributes.
+
+Find the entities under **Settings → Devices & services → Mercury CO NZ** on
+the electricity meter device. Use the entity IDs shown there in automations.
+If rewards entities are unavailable, check the Home Assistant logs for
+`Mercury free-power rewards unavailable`.
+
 ## 🚀 Installation
 
 ### Option 1: HACS (Recommended)

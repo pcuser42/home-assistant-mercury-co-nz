@@ -17,7 +17,7 @@ from .coordinator import MercuryDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
 
 # Allowed JS filenames (no path traversal)
 ALLOWED_JS_FILES = frozenset({

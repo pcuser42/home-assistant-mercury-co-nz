@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from datetime import datetime
-from homeassistant.components.sensor import SensorEntity
+from collections.abc import Callable
+from datetime import date, datetime
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_NAME
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -23,6 +24,7 @@ from .const import (
     CHART_ATTRIBUTE_HOURLY_HOURS,
 )
 from .coordinator import MercuryDataUpdateCoordinator
+from .rewards import MercuryRewardsEntity
 from .statistics import _sanitize_for_key
 
 _LOGGER = logging.getLogger(__name__)
@@ -93,6 +95,30 @@ async def async_setup_entry(
             )
 
     async_add_entities(entities)
+    remove_rewards_listener: Callable[[], None] | None = None
+
+    @callback
+    def async_remove_rewards_listener() -> None:
+        nonlocal remove_rewards_listener
+        if remove_rewards_listener is not None:
+            remove_rewards_listener()
+            remove_rewards_listener = None
+
+    @callback
+    def async_add_rewards_entities() -> None:
+        if not coordinator._discovered:
+            return
+        async_add_entities(
+            MercuryNextFreePowerDay(coordinator, email, service.service_id)
+            for service in coordinator._discovered_electricity_services
+        )
+        async_remove_rewards_listener()
+
+    if coordinator._discovered:
+        async_add_rewards_entities()
+    else:
+        remove_rewards_listener = coordinator.async_add_listener(async_add_rewards_entities)
+        config_entry.async_on_unload(async_remove_rewards_listener)
     account_scoped = len(SENSOR_TYPES) - len(ICP_SCOPED_SENSOR_TYPES)
     if skip_gas:
         account_scoped -= len(GAS_SENSOR_TYPES)
@@ -104,6 +130,23 @@ async def async_setup_entry(
         len(coordinator._discovered_electricity_services),
         "; no gas service on this account, gas sensors skipped" if skip_gas else "",
     )
+
+
+class MercuryNextFreePowerDay(MercuryRewardsEntity, SensorEntity):
+    """The next applicable free-power date for an electricity meter."""
+
+    _attr_device_class = SensorDeviceClass.DATE
+
+    def __init__(
+        self, coordinator: MercuryDataUpdateCoordinator, email: str, service_id: str
+    ) -> None:
+        super().__init__(
+            coordinator, email, service_id, "Next free power day", "next_free_power_day"
+        )
+
+    @property
+    def native_value(self) -> date | None:
+        return self.next_free_power_day
 
 
 class MercurySensor(CoordinatorEntity, SensorEntity):

@@ -31,6 +31,7 @@ from custom_components.mercury_co_nz.const import (
 from custom_components.mercury_co_nz.coordinator import MercuryDataUpdateCoordinator
 from custom_components.mercury_co_nz.mercury_api import _collapse_gas_pairs
 from custom_components.mercury_co_nz.sensor import (
+    MercurySensor,
     async_setup_entry as sensor_async_setup_entry,
 )
 from custom_components.mercury_co_nz.statistics import MercuryStatisticsImporter
@@ -529,7 +530,7 @@ async def _setup_sensor_platform(hass, services: list, *, discovered: bool = Tru
 
     added: list = []
     await sensor_async_setup_entry(hass, entry, lambda new, *a, **kw: added.extend(new))
-    return {e._sensor_type for e in added}
+    return {e._sensor_type for e in added if isinstance(e, MercurySensor)}
 
 
 async def test_gas_sensors_absent_for_electricity_only_account(hass) -> None:

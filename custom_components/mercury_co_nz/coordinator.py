@@ -8,6 +8,9 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import aiohttp
+from pymercury.exceptions import MercuryError
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD
 from homeassistant.core import HomeAssistant
@@ -21,7 +24,8 @@ from .const import (
     ICP_SCOPED_SENSOR_TYPES,
     STATISTICS_HOURLY_RETENTION_DAYS,
 )
-from .mercury_api import MercuryAPI
+from .mercury_api import MercuryAPI, MercuryRewardsError
+from .rewards import FreePowerOffer
 from .statistics import MercuryStatisticsImporter, _sanitize_for_key
 
 _LOGGER = logging.getLogger(__name__)
@@ -146,7 +150,9 @@ class MercuryDataUpdateCoordinator(DataUpdateCoordinator):
             # sensors using legacy lookup like `coordinator.data['total_usage']`).
             # For ALL ICPs (incl. primary), also write ICP-prefixed keys
             # `icp_<token>_<key>` for non-primary sensor lookups.
-            combined_data: dict[str, Any] = {}
+            combined_data: dict[str, Any] = {
+                "free_power_offers": await self._async_update_free_power_offers(),
+            }
 
             # Electricity per-ICP (usage_data is now {service_id: per_service_dict})
             for sid, per_data in (usage_data or {}).items():
@@ -293,6 +299,22 @@ class MercuryDataUpdateCoordinator(DataUpdateCoordinator):
         except Exception as exception:
             _LOGGER.error("Mercury coordinator: Error communicating with API: %s", exception)
             raise UpdateFailed(f"Error communicating with API: {exception}") from exception
+
+    async def _async_update_free_power_offers(self) -> list[FreePowerOffer] | None:
+        """A rewards failure must not invalidate consumption or billing data."""
+        try:
+            return await self.api.get_free_power_offers()
+        except (
+            MercuryRewardsError,
+            MercuryError,
+            aiohttp.ClientError,
+            TimeoutError,
+            ValueError,
+        ) as err:
+            # Do not log request headers, URLs or response bodies.
+            reason = str(err) if isinstance(err, MercuryRewardsError) else type(err).__name__
+            _LOGGER.warning("Mercury free-power rewards unavailable (%s)", reason)
+            return None
 
     async def _discover_icps_if_needed(self) -> None:
         """First-cycle ICP discovery (v2.0.0).
